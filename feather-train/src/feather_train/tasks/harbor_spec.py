@@ -23,7 +23,8 @@ _FROM_LINE = re.compile(
 )
 _PARSER_DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.*?)\s*$", re.IGNORECASE)
 _SHELL_QUOTED = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
-_SHELL_WORD = re.compile(rf"""(?:{_SHELL_QUOTED}|[^\s'"\\])+""")
+_ARITHMETIC = r"\$\(\(.*?\)\)"
+_SHELL_WORD = re.compile(rf"""(?:{_SHELL_QUOTED}|{_ARITHMETIC}|[^\s'"\\])+""")
 _HEREDOC = re.compile(r"^\d*<<(?P<tabs>-?)(?P<delimiter>[^<]*)$")
 
 
@@ -167,22 +168,25 @@ def _dockerfile_instructions(dockerfile: str, *, where: str) -> Iterator[str]:
                     break
             else:
                 raise ValueError(f"{where}: Dockerfile has an unterminated continuation")
-        # JSON-form commands do not have shell heredocs. ONBUILD can wrap one.
+        # ONBUILD can wrap a heredoc-capable instruction.
         command = line.split(maxsplit=1)
         if command[0].upper() == "ONBUILD" and len(command) == 2:
             command = command[1].split(maxsplit=1)
-        if (
-            command[0].upper() in {"RUN", "COPY", "ADD"}
-            and len(command) == 2
-            and not command[1].startswith("[")
-        ):
+        if command[0].upper() in {"RUN", "COPY", "ADD"} and len(command) == 2:
             # Docker recognizes heredoc markers as whole shell words, not shifts
             # inside arithmetic or filenames containing the same characters.
-            for word in _SHELL_WORD.finditer(command[1]):
-                match = _HEREDOC.fullmatch(word.group())
-                if match is None or not match.group("delimiter"):
+            # JSON arguments are quoted words, so they cannot match a marker.
+            words = (word.group() for word in _SHELL_WORD.finditer(command[1]))
+            for word in words:
+                match = _HEREDOC.fullmatch(word)
+                if match is None:
                     continue
-                delimiter = shlex.split(match.group("delimiter"))[0]
+                delimiter_word = match.group("delimiter")
+                if not delimiter_word and not match.group("tabs"):
+                    delimiter_word = next(words, "")
+                if not delimiter_word:
+                    continue
+                delimiter = shlex.split(delimiter_word)[0]
                 for body in lines:
                     if (body.lstrip("\t") if match.group("tabs") else body) == delimiter:
                         break

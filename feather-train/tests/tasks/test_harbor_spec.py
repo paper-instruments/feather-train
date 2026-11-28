@@ -263,6 +263,9 @@ def test_parse_image_workdir_requires_explicit_workdir_for_variable_expansion():
     [
         "RUN printf '%s' \\\nFROM alpine\n",
         "RUN cat <<EOF\nFROM alpine\nWORKDIR /wrong\nEOF\n",
+        "RUN [ -d /app ] && cat <<EOF\nWORKDIR /body\nEOF\n",
+        "RUN cat 3<< 'FIRST' << SECOND\nFROM alpine\nFIRST\nWORKDIR /body\nSECOND\n",
+        "COPY << 'EOF' /example\nFROM alpine\nEOF\n",
         "COPY <<'EOF' /example\nFROM alpine\nEOF\n",
         "RUN cat <<-EOF <<'SECOND'\n\tFROM alpine\n\tEOF\nWORKDIR /wrong\nSECOND\n",
     ],
@@ -294,6 +297,8 @@ def test_parse_image_workdir_does_not_treat_quoted_text_as_a_heredoc():
         "RUN echo $((1 << 2))",
         "RUN echo $((1<<2))",
         "COPY source<<x /app/",
+        'RUN ["printf", "<<", "EOF"]',
+        'RUN --mount=type=tmpfs,target=/tmp ["echo", "text << EOF"]',
     ],
 )
 def test_parse_image_workdir_does_not_treat_embedded_shifts_as_heredocs(instruction):
